@@ -135,16 +135,13 @@ internal static partial class GameBindings
                 state["arrows_away"] = away;
             }
 
-            // Melody (Wah/Cho/Ki tags played this turn), shown by the Fool's combat UI.
-            var melody = new List<string>();
-            try
+            if (player.Character is MegaCrit.Sts2.Core.Models.Characters.Fool)
             {
-                foreach (var tag in new[] { CardTag.Wah, CardTag.Cho, CardTag.Ki })
-                    if (MegaCrit.Sts2.Core.Commands.MelodyCmd.PlayedThisTurn(player, tag)) melody.Add(tag.ToString());
+                var melodies = new[] { CardTag.Wah, CardTag.Cho, CardTag.Ki }
+                    .Where(tag => MegaCrit.Sts2.Core.Commands.MelodyCmd.HasMelody(player, tag))
+                    .Select(tag => tag.ToString()).ToArray();
+                state["held_melodies"] = melodies;
             }
-            catch { /* history unavailable between turns */ }
-            if (melody.Count > 0 || player.Character is MegaCrit.Sts2.Core.Models.Characters.Fool)
-                state["melody_played_this_turn"] = melody;
 
             // Hand
             var hand = new List<Dictionary<string, object?>>();
@@ -660,6 +657,22 @@ internal static partial class GameBindings
 
         var items = new List<Dictionary<string, object?>>();
         int index = 0;
+
+        if (inventory.IsBlitzShop)
+        {
+            state["blitz_choices_remaining"] = inventory.BlitzChoicesRemaining;
+            state["items"] = inventory.BlitzEntries.Select((entry, i) => new Dictionary<string, object?>
+            {
+                ["index"] = i,
+                ["category"] = "blitz_offer",
+                ["name"] = entry.Title.GetFormattedText(),
+                ["description"] = entry.Description.GetFormattedText(),
+                ["price"] = entry.Cost,
+                ["is_stocked"] = entry.IsStocked,
+                ["can_afford"] = entry.EnoughGold
+            }).ToList();
+            return state;
+        }
 
         // Cards
         foreach (var entry in inventory.CardEntries)
