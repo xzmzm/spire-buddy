@@ -330,8 +330,8 @@ internal static partial class GameState
             if (player["arrow_slots"] != null)
                 segs.Add($"Arrows {player["arrows_available"]}/{player["arrow_slots"]} ready"
                     + ((player["arrows_away"]?.GetValue<double>() ?? 0) > 0 ? $", {player["arrows_away"]} Impaled in enemies (hit that enemy to Dislodge it back)" : ""));
-            if (player["melody_played_this_turn"] is JsonArray melody)
-                segs.Add("Melody this turn: " + (melody.Count == 0 ? "none" : string.Join("+", melody.Items().Select(m => m!.ToString()))));
+            if ((player["held_melodies"] ?? player["melody_played_this_turn"]) is JsonArray melody)
+                segs.Add("Melodies held: " + (melody.Count == 0 ? "none" : string.Join("+", melody.Items().Select(m => m!.ToString()))));
             var powers = string.Join(", ", player["status"].Items().Select(PowerText).Where(s => s.Length > 0));
             if (powers.Length > 0) segs.Add(powers);
             lines.Add("[You] " + string.Join(" | ", segs));
