@@ -346,6 +346,9 @@ if (assembly != null)
     Check(result["matches"]![0]!.Text("decompiled_source").Contains("GenerateMoveStateMachine"), "move source");
     Check(!result["matches"]![0]!.Text("decompiled_source").Contains(".AddBranch")
         || result["decompilation_notes"]?["RandomBranchState.AddBranch"] != null, "real AddBranch source includes contextual notes");
+    var vantom = await decompiler.Lookup("Vantom", CancellationToken.None);
+    Check(vantom["decompile_error"] == null && vantom["matches"]!.AsArray().Any(match =>
+        match.Text("decompiled_source").Contains("DISMEMBER_MOVE")), "Vantom lookup resolves the installed move rules");
     var registryId = await decompiler.Lookup("TEST_SUBJECT", CancellationToken.None);
     Check(registryId["decompile_error"] == null && registryId["matches"]!.AsArray().Any(m => m.Text("name") == "TestSubject"), "registry enemy ID resolves independently of localization: " + registryId);
     var instanceLabel = await decompiler.Lookup("Test Subject #C10", CancellationToken.None);
