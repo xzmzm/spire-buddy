@@ -524,5 +524,13 @@ $env:STS2_GAME_ASSEMBLY = "C:\path\to\sts2.dll"
 dotnet run --project mod/SpireBuddy.Tests -c Release
 ```
 
-The native UI and mod-loader integration require a game restart and a smoke test
-after installation. The test project does not validate the live game bindings.
+Restart the game after installation to smoke-test the mod loader, native UI
+and live game interactions.
+
+With `STS2_GAME_ASSEMBLY` set, use the following command to check the compiled
+mod's type and member references against that installation. You can also pass
+the DLL from the game's `mods` directory to check an already-installed build.
+
+```sh
+dotnet run --project mod/SpireBuddy.Tests -c Release -- --bindings mod/SpireBuddy/bin/Release/net9.0/SpireBuddy.dll
+```

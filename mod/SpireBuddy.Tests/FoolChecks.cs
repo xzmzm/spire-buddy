@@ -19,13 +19,16 @@ internal static class FoolChecks
             """)!;
         var brief = GameState.Brief("fool", "win", "", state, new JsonArray(), new BriefMemory());
         Check(brief.Contains("Arrows 0/1 ready, 1 Impaled in enemies"), "arrow slots and impaled arrows are briefed: " + brief);
-        Check(brief.Contains("Melody this turn: Wah+Ki"), "melody played this turn is briefed");
+        Check(brief.Contains("Held melodies: Wah+Ki"), "older snapshots retain their melodies");
+        state["player"]!["held_melodies"] = new JsonArray();
+        var afterReset = GameState.Brief("fool", "win", "", state, new JsonArray(), new BriefMemory());
+        Check(afterReset.Contains("Held melodies: none"), "losing melodies clears the held set even after tagged cards were played");
         Check(brief.Contains("Wah+Cho"), "melody tags appear on cards");
         Check(brief.Contains("Blitz mode") && brief.Contains("WearyTraveler"), "non-standard mode and active ascension effects are briefed");
 
         var standard = JsonNode.Parse("""{"state_type":"monster","run":{"act":1,"floor":3,"ascension":3},"player":{"character":"Ironclad","energy":3,"max_energy":3,"status":[]}}""")!;
         var plain = GameState.Brief("std", "win", "", standard, new JsonArray(), new BriefMemory());
-        Check(!plain.Contains("Arrows") && !plain.Contains("Melody") && !plain.Contains(" mode"), "other characters' briefs are unchanged");
+        Check(!plain.Contains("Arrows") && !plain.Contains("Held melodies") && !plain.Contains(" mode"), "other characters' briefs are unchanged");
 
         var decompiled = new JsonObject { ["matches"] = new JsonArray(new JsonObject
             { ["decompiled_source"] = "int Hp => AscensionHelper.GetValueIfAscension(AscensionLevel.ToughEnemies, 262, 252) + (AscensionHelper.IsDread() ? 30 : 0);" }) };

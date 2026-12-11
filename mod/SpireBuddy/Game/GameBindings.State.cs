@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
@@ -99,6 +100,13 @@ internal static partial class GameBindings
         return battle;
     }
 
+    // v0.115 added Melody resets and replaced PlayedThisTurn with HasMelody.
+    // Resolve once so the same mod can load against either game's assembly.
+    private static readonly Func<Player, CardTag, bool>? HasMelody =
+        (typeof(MelodyCmd).GetMethod("HasMelody", [typeof(Player), typeof(CardTag)])
+        ?? typeof(MelodyCmd).GetMethod("PlayedThisTurn", [typeof(Player), typeof(CardTag)]))
+        ?.CreateDelegate<Func<Player, CardTag, bool>>();
+
     private static Dictionary<string, object?> BuildPlayerState(Player player)
     {
         var state = new Dictionary<string, object?>();
@@ -135,16 +143,18 @@ internal static partial class GameBindings
                 state["arrows_away"] = away;
             }
 
-            // Melody (Wah/Cho/Ki tags played this turn), shown by the Fool's combat UI.
-            var melody = new List<string>();
-            try
+            if (HasMelody != null)
             {
-                foreach (var tag in new[] { CardTag.Wah, CardTag.Cho, CardTag.Ki })
-                    if (MegaCrit.Sts2.Core.Commands.MelodyCmd.PlayedThisTurn(player, tag)) melody.Add(tag.ToString());
+                try
+                {
+                    var held = new List<string>();
+                    foreach (var tag in new[] { CardTag.Wah, CardTag.Cho, CardTag.Ki })
+                        if (HasMelody(player, tag)) held.Add(tag.ToString());
+                    if (held.Count > 0 || player.Character is MegaCrit.Sts2.Core.Models.Characters.Fool)
+                        state["held_melodies"] = held;
+                }
+                catch { /* history unavailable between turns */ }
             }
-            catch { /* history unavailable between turns */ }
-            if (melody.Count > 0 || player.Character is MegaCrit.Sts2.Core.Models.Characters.Fool)
-                state["melody_played_this_turn"] = melody;
 
             // Hand
             var hand = new List<Dictionary<string, object?>>();
@@ -505,12 +515,13 @@ internal static partial class GameBindings
     private static FakeMerchant? GetFakeMerchantEvent(EventRoom eventRoom, Player? player)
     {
         if (player == null || eventRoom.CanonicalEvent is not FakeMerchant) return null;
-        // LocalMutableEvent calls GetLocalEvent(), which indexes Events by player
-        // slot. During room asset loading that list may be empty or still contain
-        // the previous event. Read only a matching initialized mutable copy; the
-        // canonical template has no player inventory and is never a fallback.
-        return RunManager.Instance.EventSynchronizer.Events.OfType<FakeMerchant>()
-            .FirstOrDefault(e => e.Owner == player && e.Id == eventRoom.CanonicalEvent.Id);
+        // The player's slot can be empty or still hold the previous event during loading.
+        try
+        {
+            return RunManager.Instance.EventSynchronizer.GetEventForPlayer(player) is FakeMerchant merchant
+                && merchant.Owner == player && merchant.Id == eventRoom.CanonicalEvent.Id ? merchant : null;
+        }
+        catch (ArgumentOutOfRangeException) { return null; }
     }
 
     private static Dictionary<string, object?> BuildFakeMerchantState(EventRoom eventRoom, RunState runState)

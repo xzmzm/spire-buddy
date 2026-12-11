@@ -5,6 +5,12 @@ using System.Text.RegularExpressions;
 using SpireBuddy.Runtime;
 
 static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+if (args.FirstOrDefault() == "--bindings")
+{
+    if (args.Length != 2) throw new ArgumentException("Pass the path to SpireBuddy.dll after --bindings.");
+    BindingChecks.Run(args[1]);
+    return;
+}
 if (args.Contains("--dialogue")) { await DialogueChecks.Run(); return; }
 if (args.Contains("--solver")) { await SolverChecks.Run(); return; }
 if (args.Contains("--jev")) { await JevChecks.Run(); return; }

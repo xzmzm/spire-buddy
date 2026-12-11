@@ -199,16 +199,16 @@ internal static partial class GameBindings
         {
             if (model == null) continue;
             var id = SafeGetText(() => model.Id.Entry);
-            if (id.Length == 0) continue;
-            var title = SafeGetText(() => model.Title);
+            if (string.IsNullOrEmpty(id)) continue;
+            var title = SafeGetText(() => model.Title) ?? "";
             var label = title.Length > 0 ? title : id;
             scopes.Characters.Add((id, title));
             var cardPool = SafeGetText(() => model.CardPool?.Id.Entry);
             var relicPool = SafeGetText(() => model.RelicPool?.Id.Entry);
             var potionPool = SafeGetText(() => model.PotionPool?.Id.Entry);
-            if (cardPool.Length > 0) { scopes.CardPool[id] = cardPool; scopes.CardPoolOwner[cardPool] = label; }
-            if (relicPool.Length > 0) { scopes.RelicPool[id] = relicPool; scopes.RelicPoolOwner[relicPool] = label; }
-            if (potionPool.Length > 0) { scopes.PotionPool[id] = potionPool; scopes.PotionPoolOwner[potionPool] = label; }
+            if (!string.IsNullOrEmpty(cardPool)) { scopes.CardPool[id] = cardPool; scopes.CardPoolOwner[cardPool] = label; }
+            if (!string.IsNullOrEmpty(relicPool)) { scopes.RelicPool[id] = relicPool; scopes.RelicPoolOwner[relicPool] = label; }
+            if (!string.IsNullOrEmpty(potionPool)) { scopes.PotionPool[id] = potionPool; scopes.PotionPoolOwner[potionPool] = label; }
         }
         return scopes;
 
