@@ -927,9 +927,7 @@ internal static partial class GameBindings
 
         int index = indexElem.GetInt32();
 
-        var holders = FindAll<NTreasureRoomRelicHolder>(relicCollection)
-            .Where(h => h.IsEnabled && h.Visible)
-            .ToList();
+        var holders = AvailableTreasureRelics(relicCollection);
 
         if (index < 0 || index >= holders.Count)
             return Error($"Relic index {index} out of range ({holders.Count} relics available)");

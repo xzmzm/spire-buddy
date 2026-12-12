@@ -226,7 +226,9 @@ internal static partial class GameState
     {
         if (shop == null) return;
         var header = shop["error"] != null ? "[Shop] " + OneLine(shop.Text("error")) : "[Shop]";
-        var stocked = shop["items"].Items().Where(i => i.Flag("is_stocked", true)).ToList();
+        if (shop.Num("blitz_choices_remaining") is int remaining)
+            header += $" Blitz | {remaining} {(remaining == 1 ? "choice" : "choices")} remaining";
+        var stocked = StockedShopItems(shop).ToList();
         if (stocked.Count == 0 && header == "[Shop]") return;
         lines.Add(header);
         foreach (var item in stocked)
@@ -236,6 +238,7 @@ internal static partial class GameState
                 "card" => item.Text("card_name") + $" ({item.Text("card_cost")}/{item.Text("card_type")}/{item.Text("card_rarity")}) — " + OneLine(item.Text("card_description")),
                 "relic" => item.Text("relic_name") + " — " + OneLine(item.Text("relic_description")),
                 "potion" => item.Text("potion_name") + " — " + OneLine(item.Text("potion_description")),
+                "blitz_offer" => OneLine(item.Text("name")) + " — " + OneLine(item.Text("description")),
                 "card_removal" => "remove a card from your deck",
                 _ => item.Text("category"),
             };

@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using SpireBuddy.Runtime;
 
-// The Fool (v0.113.0): arrows, Melody, Dread/Blitz run modes and enemy notes.
+// The Fool: arrows, Melody, Dread/Blitz run modes and enemy notes.
 internal static class FoolChecks
 {
     static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
@@ -20,6 +20,9 @@ internal static class FoolChecks
         var brief = GameState.Brief("fool", "win", "", state, new JsonArray(), new BriefMemory());
         Check(brief.Contains("Arrows 0/1 ready, 1 Impaled in enemies"), "arrow slots and impaled arrows are briefed: " + brief);
         Check(brief.Contains("Held melodies: Wah+Ki"), "older snapshots retain their melodies");
+        state["player"]!["held_melodies"] = new JsonArray("Cho");
+        var current = GameState.Brief("fool", "win", "", state, new JsonArray(), new BriefMemory());
+        Check(current.Contains("Held melodies: Cho") && !current.Contains("Wah+Ki"), "held melodies take priority over past plays");
         state["player"]!["held_melodies"] = new JsonArray();
         var afterReset = GameState.Brief("fool", "win", "", state, new JsonArray(), new BriefMemory());
         Check(afterReset.Contains("Held melodies: none"), "losing melodies clears the held set even after tagged cards were played");

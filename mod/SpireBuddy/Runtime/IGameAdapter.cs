@@ -24,6 +24,25 @@ internal sealed class ScheduledGameAdapter(
     Func<JsonNode>? knowledge = null,
     Func<string, JsonNode>? solver = null) : IGameAdapter
 {
+    // Only the main thread calls this. During a screen change a game object
+    // can disappear between lookups. Never publish partial data or retry a
+    // click. A persistent failure still reaches the caller with its stack.
+    int failedReads;
+    JsonNode ReadSnapshot()
+    {
+        try
+        {
+            var snapshot = read();
+            failedReads = 0;
+            return snapshot;
+        }
+        catch (NullReferenceException) when (failedReads < 2)
+        {
+            failedReads++;
+            return new JsonObject { ["state_type"] = "transition" };
+        }
+    }
+
     public async Task<JsonNode> ReadState(CancellationToken ct)
     {
         // Some game screens are deliberately opened by the player on top of the
@@ -34,7 +53,7 @@ internal sealed class ScheduledGameAdapter(
         // and the underlying decision is re-read fresh as soon as the overlay closes.
         while (true)
         {
-            var state = await OnMain(_ => GameState.Public(read())!, ct).ConfigureAwait(false);
+            var state = await OnMain(_ => GameState.Public(ReadSnapshot())!, ct).ConfigureAwait(false);
             if (!(state.Text("state_type") == "overlay" && state["overlay"].Flag("wait_for_player")))
                 return state;
             await Task.Delay(250, ct).ConfigureAwait(false);
@@ -56,7 +75,7 @@ internal sealed class ScheduledGameAdapter(
         return OnMain(dispatchToken =>
         {
             if (!mayExecute()) return Rejected("Stopped or paused before action dispatch.");
-            var state = GameState.Public(read())!;
+            var state = GameState.Public(ReadSnapshot())!;
             if (GameState.Fingerprint(state) != expectedSnapshot) return Rejected("Game state changed before action dispatch.");
             if (!GameState.Actions(state).Any(a => JsonNode.DeepEquals(a?["command"], ownedCommand)))
                 return Rejected("Command is no longer legal.");

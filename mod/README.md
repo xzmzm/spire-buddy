@@ -415,6 +415,12 @@ closing a completed shop proceeds without opening it again.
 Buddy also waits while Lord's Parasol blocks shop input to collect its free
 items, then handles the free card-removal screen when it appears.
 
+Start Blitz from the single-player menu, choose your character, and ask Buddy
+to continue the run. At a Blitz merchant, Buddy and Jev see each available
+offer's name and effect along with the number of picks left. Buddy closes the
+shop automatically after the last pick. With **Auto loot treasure chests** on,
+Buddy takes both Blitz relics, waiting for the second pick before proceeding.
+
 A rejected selection is returned to the gameplay session so it can re-decide;
 three consecutive validation failures stop play. Mutations are never retried,
 including after a timeout. Uncertain or unchanged outcomes stop the controller.
@@ -433,6 +439,11 @@ Each started play writes JSONL to
 `user://spire-buddy/runs/`. Traces contain runtime events, model usage,
 stale-decision records, replies without tool calls, and per-action outcomes; they do not contain full
 before-and-after public snapshots.
+
+If a screen read throws a null reference, Buddy waits for a fresh snapshot.
+Three consecutive failures stop play. An exception during a click stops play
+without repeating the click. The local `play_error` record includes the phase,
+last known screen and action, exception type, and call stack.
 
 Every new trace record includes `timestamp`, a local ISO 8601 date and time with
 milliseconds and a UTC offset (for example, `2026-09-23T00:12:34.567+08:00`), and
@@ -496,8 +507,10 @@ interruption between replacement steps.
 Use `-- --selections` for Yummy Cookie multi-upgrade progress, repeated-pick
 prevention, identical card copies, partial-selection resumes and confirmation.
 Use `-- --non-combat` for shared non-combat batches and adapter execution checks.
-Use `-- --merchant` for normal/fake merchant loading and automatic entry with
-Jev and the regular gameplay model, followed by purchases and leaving the shop.
+Use `-- --resume` for interrupted play, transient screen reads, delayed chat
+replies, and local error reporting with both chat APIs.
+Use `-- --merchant` for Blitz offers and pick limits, plus normal and fake
+merchant entry, purchases and exit with Jev and the regular gameplay model.
 Use `-- --crystal` for Crystal Sphere fragment/completion regressions, tool geometry,
 curse overlap, hidden-information isolation, action mapping and final-click settlement.
 Use `-- --events` for event/reward source lookup, coverage limits, versioned caches,
@@ -526,6 +539,13 @@ dotnet run --project mod/SpireBuddy.Tests -c Release
 
 Restart the game after installation to smoke-test the mod loader, native UI
 and live game interactions.
+
+To check the Blitz chest controls in-game, enable **Auto loot treasure chests**
+and start a disposable single-player Blitz run. After the opening draft, use
+`room treasure` in the game console to jump to the chest. Ask Buddy to continue
+and verify that both displayed relics appear in your inventory before Buddy
+leaves. Repeat in Standard with a single relic. These checks exercise the
+game's chest layouts, which the test adapter cannot reproduce.
 
 With `STS2_GAME_ASSEMBLY` set, use the following command to check the compiled
 mod's type and member references against that installation. You can also pass

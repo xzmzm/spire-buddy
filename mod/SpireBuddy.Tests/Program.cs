@@ -19,6 +19,7 @@ if (args.Contains("--jev-strategy")) { await JevStrategyChecks.Run(); return; }
 if (args.Contains("--selections")) { await JevStrategyChecks.UpgradeSelections(); return; }
 if (args.Contains("--non-combat")) { await NonCombatBatchChecks.Run(); await AdapterChecks.Run(); return; }
 if (args.Contains("--merchant")) { await MerchantChecks.Run(); return; }
+if (args.Contains("--resume")) { await AdapterChecks.Run(); await SessionChecks.ResumeFailure(); return; }
 if (args.Contains("--tool-recovery")) { await ToolRecoveryChecks.Run(); return; }
 if (args.Contains("--crystal")) { await CrystalSphereChecks.Run(); return; }
 if (args.Contains("--events")) { await EventKnowledgeChecks.Run(); return; }
@@ -138,19 +139,21 @@ using (var automaticShopRuntime = new BotRuntime(Path.Combine(Path.GetTempPath()
     while (automaticShopStatus.Flag("thread_alive") && DateTime.UtcNow < automaticShopDeadline);
     Check(!automaticShopStatus.Flag("thread_alive") && automaticShopAdapter.Commands == 3, "shop entry, close, and proceed skip model round trips");
 }
-// A treasure room loots itself end to end on the shipped default setting: the
-// chest opens, the relic is claimed, and the room is left, each without a
-// model round trip.
-var automaticTreasureAdapter = new AutomaticTreasureAdapter();
-using (var automaticTreasureRuntime = new BotRuntime(Path.Combine(Path.GetTempPath(), "spire-automatic-treasure-" + Guid.NewGuid().ToString("N")), "missing.dll", automaticTreasureAdapter))
+// Blitz awards two relics in successive rounds. The second relic moves to
+// index zero, and the Skip button may already be available.
+foreach (var relicCount in new[] { 1, 2 })
 {
+    var automaticTreasureAdapter = new AutomaticTreasureAdapter(relicCount);
+    using var automaticTreasureRuntime = new BotRuntime(Path.Combine(Path.GetTempPath(), "spire-automatic-treasure-" + Guid.NewGuid().ToString("N")), "missing.dll", automaticTreasureAdapter);
     automaticTreasureRuntime.StartGameplay("test", "run");
     JsonNode automaticTreasureStatus;
     var automaticTreasureDeadline = DateTime.UtcNow.AddSeconds(5);
     do { await Task.Delay(20); automaticTreasureStatus = await automaticTreasureRuntime.Dispatch("GET", "/status", null); }
     while (automaticTreasureStatus.Flag("thread_alive") && DateTime.UtcNow < automaticTreasureDeadline);
-    Check(!automaticTreasureStatus.Flag("thread_alive") && automaticTreasureAdapter.Commands == 3, "treasure open, claim, and proceed skip model round trips");
+    Check(!automaticTreasureStatus.Flag("thread_alive") && automaticTreasureAdapter.Commands == relicCount + 2
+        && automaticTreasureAdapter.Finished, $"open, claim {relicCount} treasure relic(s), then proceed without a model call");
 }
+Console.WriteLine("PASS automatic treasure collection for single and two-relic Blitz chests");
 // A run resumed while the game already shows the transform confirmation must
 // confirm the pending selection without waiting for a model decision.
 var automaticTransformAdapter = new AutomaticTransformAdapter();
@@ -352,6 +355,9 @@ if (assembly != null)
     Check(result["matches"]![0]!.Text("decompiled_source").Contains("GenerateMoveStateMachine"), "move source");
     Check(!result["matches"]![0]!.Text("decompiled_source").Contains(".AddBranch")
         || result["decompilation_notes"]?["RandomBranchState.AddBranch"] != null, "real AddBranch source includes contextual notes");
+    var vantom = await decompiler.Lookup("Vantom", CancellationToken.None);
+    Check(vantom["decompile_error"] == null && vantom["matches"]!.AsArray().Any(match =>
+        match.Text("decompiled_source").Contains("DISMEMBER_MOVE")), "Vantom lookup resolves the installed move rules");
     var registryId = await decompiler.Lookup("TEST_SUBJECT", CancellationToken.None);
     Check(registryId["decompile_error"] == null && registryId["matches"]!.AsArray().Any(m => m.Text("name") == "TestSubject"), "registry enemy ID resolves independently of localization: " + registryId);
     var instanceLabel = await decompiler.Lookup("Test Subject #C10", CancellationToken.None);
@@ -409,10 +415,11 @@ sealed class AutomaticShopAdapter : IGameAdapter
     public Task<JsonNode> ReadKnowledge(CancellationToken ct) => Task.FromResult<JsonNode>(new JsonObject());
 }
 
-sealed class AutomaticTreasureAdapter : IGameAdapter
+sealed class AutomaticTreasureAdapter(int relicCount) : IGameAdapter
 {
     JsonNode state = JsonNode.Parse("""{"state_type":"treasure","treasure":{"can_open":true},"player":{"potions":[]}}""")!;
     public int Commands { get; private set; }
+    public bool Finished => state.Text("state_type") == "game_over";
 
     public Task<JsonNode> ReadState(CancellationToken ct) => Task.FromResult(state.DeepClone());
 
@@ -422,9 +429,12 @@ sealed class AutomaticTreasureAdapter : IGameAdapter
         Commands++;
         state = command.Text("action") switch
         {
+            "open_chest" when relicCount == 2 => JsonNode.Parse("""{"state_type":"treasure","treasure":{"relics":[{"index":0,"name":"Red Mask"},{"index":1,"name":"Pen Nib"}],"can_proceed":true},"player":{"potions":[]}}""")!,
             "open_chest" => JsonNode.Parse("""{"state_type":"treasure","treasure":{"relics":[{"index":0,"name":"Capsule"}]},"player":{"potions":[]}}""")!,
-            "claim_treasure_relic" => JsonNode.Parse("""{"state_type":"treasure","treasure":{"can_proceed":true},"player":{"potions":[]}}""")!,
-            "proceed" => JsonNode.Parse("""{"state_type":"game_over"}""")!,
+            "claim_treasure_relic" when command.Num("index") == 0 && state["treasure"]!["relics"]!.AsArray().Count == 2 =>
+                JsonNode.Parse("""{"state_type":"treasure","treasure":{"relics":[{"index":0,"name":"Pen Nib"}],"can_proceed":true},"player":{"potions":[]}}""")!,
+            "claim_treasure_relic" when command.Num("index") == 0 => JsonNode.Parse("""{"state_type":"treasure","treasure":{"can_proceed":true},"player":{"potions":[]}}""")!,
+            "proceed" when state["treasure"]!["relics"] == null => JsonNode.Parse("""{"state_type":"game_over"}""")!,
             _ => throw new Exception("Unexpected automatic treasure action: " + command.Text("action"))
         };
         return Task.FromResult<JsonNode>(new JsonObject { ["status"] = "ok" });

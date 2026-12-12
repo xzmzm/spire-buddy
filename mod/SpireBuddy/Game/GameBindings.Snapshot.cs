@@ -83,7 +83,10 @@ namespace SpireBuddy.Game;
             {
                 var completed = pendingOperation;
                 pendingOperation = null;
-                completed.GetAwaiter().GetResult(); // Surface failures without issuing the action again.
+                // A fault in a dispatched action must never be treated as a
+                // temporary failure to read the next screen.
+                try { completed.GetAwaiter().GetResult(); }
+                catch (NullReferenceException ex) { throw new InvalidOperationException("A pending game action failed.", ex); }
             }
             var popup = BuildVisibleFtueState(tree.Root);
             if (popup != null) return popup;

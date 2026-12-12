@@ -89,6 +89,24 @@ internal static class AdapterChecks
         catch (InvalidOperationException) { }
         Check(mutations == 2 && queue.Count == 0, "uncertain action never retried");
 
+        int failures = 1, clicks = 0;
+        var chest = JsonNode.Parse("""{"state_type":"treasure","treasure":{"can_open":true}}""")!;
+        var opening = new ScheduledGameAdapter(a => a(),
+            () => failures-- > 0 ? throw new NullReferenceException() : chest,
+            _ => { clicks++; return new JsonObject { ["status"] = "ok" }; }, (_, _, _, _, _, _) => new JsonObject());
+        Check(!GameState.Ready(await opening.ReadState(default)), "a transient missing game object cannot produce an action");
+        Check(GameState.Ready(await opening.ReadState(default)), "the next screen read recovers");
+        failures = 1;
+        var rejected = await opening.Execute(JsonNode.Parse("""{"action":"open_chest"}""")!, GameState.Fingerprint(chest), () => true, default);
+        Check(rejected.Text("status") == "error" && rejected["executed"]?.GetValue<bool>() == false && clicks == 0,
+            "an unavailable final snapshot rejects the click before dispatch");
+        Check(GameState.Ready(await opening.ReadState(default)), "stable reads reset the missing-object limit");
+        failures = 3;
+        for (int i = 0; i < 2; i++)
+            Check(!GameState.Ready(await opening.ReadState(default)), "incomplete reads wait for a fresh frame");
+        try { await opening.ReadState(default); throw new Exception("persistent read errors must surface"); }
+        catch (NullReferenceException) { }
+
         foreach (var (json, expected) in new[] {
             ("""{"state_type":"treasure","treasure":{"can_open":true}}""", "open_chest"),
             ("""{"state_type":"shop","shop":{"can_open":true}}""", "open_shop"),

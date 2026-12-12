@@ -100,13 +100,6 @@ internal static partial class GameBindings
         return battle;
     }
 
-    // v0.115 added Melody resets and replaced PlayedThisTurn with HasMelody.
-    // Resolve once so the same mod can load against either game's assembly.
-    private static readonly Func<Player, CardTag, bool>? HasMelody =
-        (typeof(MelodyCmd).GetMethod("HasMelody", [typeof(Player), typeof(CardTag)])
-        ?? typeof(MelodyCmd).GetMethod("PlayedThisTurn", [typeof(Player), typeof(CardTag)]))
-        ?.CreateDelegate<Func<Player, CardTag, bool>>();
-
     private static Dictionary<string, object?> BuildPlayerState(Player player)
     {
         var state = new Dictionary<string, object?>();
@@ -143,18 +136,16 @@ internal static partial class GameBindings
                 state["arrows_away"] = away;
             }
 
-            if (HasMelody != null)
+            // A mid-turn reset can clear melodies even after a tagged card was played.
+            try
             {
-                try
-                {
-                    var held = new List<string>();
-                    foreach (var tag in new[] { CardTag.Wah, CardTag.Cho, CardTag.Ki })
-                        if (HasMelody(player, tag)) held.Add(tag.ToString());
-                    if (held.Count > 0 || player.Character is MegaCrit.Sts2.Core.Models.Characters.Fool)
-                        state["held_melodies"] = held;
-                }
-                catch { /* history unavailable between turns */ }
+                var held = new List<string>();
+                foreach (var tag in new[] { CardTag.Wah, CardTag.Cho, CardTag.Ki })
+                    if (MelodyCmd.HasMelody(player, tag)) held.Add(tag.ToString());
+                if (held.Count > 0 || player.Character is MegaCrit.Sts2.Core.Models.Characters.Fool)
+                    state["held_melodies"] = held;
             }
+            catch { /* history unavailable between turns */ }
 
             // Hand
             var hand = new List<Dictionary<string, object?>>();
@@ -659,16 +650,23 @@ internal static partial class GameBindings
             state["can_proceed"] = IsControlVisibleOrActionable(ui?.ProceedButton);
             return state;
         }
+        state["can_proceed"] = ui.ProceedButton?.IsEnabled ?? false;
         var inventory = RunManager.Instance.MerchantSynchronizer.GetLocalInventory();
         if (inventory == null)
         {
             state["items"] = new List<Dictionary<string, object?>>();
-            state["can_proceed"] = NMerchantRoom.Instance?.ProceedButton?.IsEnabled ?? false;
             state["error"] =
                 "Shop inventory is not ready yet (null). Often happens right after entering the merchant from the map; retry in a moment.";
             return state;
         }
 
+        AddShopItems(state, inventory);
+        return state;
+    }
+
+    private static void AddShopItems(Dictionary<string, object?> state, MerchantInventory inventory)
+    {
+        // ExecuteShopPurchase indexes MerchantInventory.AllEntries, including sold slots.
         var items = new List<Dictionary<string, object?>>();
         int index = 0;
 
@@ -744,6 +742,24 @@ internal static partial class GameBindings
             index++;
         }
 
+        if (inventory.IsBlitzShop)
+        {
+            state["blitz_choices_remaining"] = inventory.BlitzChoicesRemaining;
+            foreach (var entry in inventory.BlitzEntries)
+            {
+                items.Add(new Dictionary<string, object?>
+                {
+                    ["index"] = index++,
+                    ["category"] = "blitz_offer",
+                    ["name"] = SafeGetText(() => entry.Title) ?? entry.MerchantEntryType.ToString(),
+                    ["description"] = SafeGetText(() => entry.Description),
+                    ["price"] = entry.Cost,
+                    ["is_stocked"] = entry.IsStocked,
+                    ["can_afford"] = entry.EnoughGold
+                });
+            }
+        }
+
         // Card removal
         if (inventory.CardRemovalEntry is { } removal)
         {
@@ -758,11 +774,6 @@ internal static partial class GameBindings
         }
 
         state["items"] = items;
-
-        var proceedButton = NMerchantRoom.Instance?.ProceedButton;
-        state["can_proceed"] = proceedButton?.IsEnabled ?? false;
-
-        return state;
     }
 
     private static Dictionary<string, object?> BuildMapState(RunState runState, bool interactive = true)
@@ -1445,6 +1456,11 @@ internal static partial class GameBindings
     private static CrystalSphereMinigame? GetCrystalSphereMinigame(NCrystalSphereScreen screen) =>
         GetInstanceFieldValue(screen, "_entity") as CrystalSphereMinigame;
 
+    // The chest keeps hidden layouts for other relic counts. Use the same active
+    // holders for both the advertised indices and the clicks, even after a pick.
+    private static List<NTreasureRoomRelicHolder> AvailableTreasureRelics(NTreasureRoomRelicCollection collection) =>
+        collection.HoldersInUse.Where(h => IsControlVisibleOrActionable(h) && h.Relic?.Model != null).ToList();
+
     private static Dictionary<string, object?> BuildTreasureState(TreasureRoom treasureRoom, RunState runState)
     {
         var state = new Dictionary<string, object?>();
@@ -1470,9 +1486,11 @@ internal static partial class GameBindings
         var relicCollection = treasureUI.GetNodeOrNull<NTreasureRoomRelicCollection>("%RelicCollection");
         if (relicCollection?.Visible == true)
         {
-            var holders = FindAll<NTreasureRoomRelicHolder>(relicCollection)
-                .Where(h => h.IsEnabled && h.Visible)
-                .ToList();
+            var holders = AvailableTreasureRelics(relicCollection);
+            // The Skip button can stay enabled while the game awards one relic
+            // and temporarily disables the remaining choices.
+            if (holders.Count == 0 && !relicCollection.RelicPickingFinished().IsCompleted)
+                return state;
 
             var relics = new List<Dictionary<string, object?>>();
             int index = 0;

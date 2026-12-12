@@ -44,6 +44,10 @@ internal static partial class GameState
     internal static bool HasSuitableActions(JsonArray actions) =>
         actions.Any(a => a?["command"].Text("action") is string action && action.Length > 0 && action != "discard_potion");
 
+    static IEnumerable<JsonNode> StockedShopItems(JsonNode? shop) =>
+        shop.Num("blitz_choices_remaining") is <= 0 ? [] :
+        shop?["items"].Items().Where(i => i.Flag("is_stocked", true)) ?? [];
+
     internal static string CardId(JsonNode card) => card.Num("index") is int index ? "c" + (index + 1) : "";
     internal static string CardActionId(JsonNode action)
     {
@@ -103,7 +107,8 @@ internal static partial class GameState
                 break;
             case "shop": case "fake_merchant":
                 var shop = kind == "shop" ? data : data?["shop"];
-                foreach (var item in shop?["items"].Items() ?? []) if (item.Flag("is_stocked", true) && item.Flag("can_afford")) Add("shop_purchase", item, "index");
+                foreach (var item in StockedShopItems(shop))
+                    if (item.Flag("can_afford")) Add("shop_purchase", item, "index");
                 if (shop.Flag("can_open")) Add("open_shop");
                 if (shop.Flag("can_close")) Add("close_shop");
                 if (shop.Flag("can_proceed")) Add("proceed"); break;

@@ -8,6 +8,7 @@ internal static class MerchantChecks
 
     internal static async Task Run()
     {
+        BlitzOffers();
         var waiting = JsonNode.Parse("""{"state_type":"fake_merchant","fake_merchant":{"shop":{"items":[],"can_proceed":false}},"player":{"potions":[{"slot":0}]}}""")!;
         Check(!GameState.Ready(waiting), "an uninitialized fake merchant is not ready, even with a held potion");
         Check(GameState.ForcedAction(waiting, GameState.Actions(waiting)) == null, "no shop action is invented while the event is loading");
@@ -20,6 +21,44 @@ internal static class MerchantChecks
         foreach (bool jev in new[] { false, true })
             await EnterShop(kind, jev);
         Console.WriteLine("PASS normal/fake merchant loading, automatic entry for both providers, purchase, close and proceed without reopening");
+    }
+
+    static void BlitzOffers()
+    {
+        var state = JsonNode.Parse("""
+            {"state_type":"shop","player":{"gold":0},"shop":{"inventory_open":true,"can_close":true,
+             "blitz_choices_remaining":2,"items":[
+              {"index":0,"category":"blitz_offer","name":"Used offer","price":0,"is_stocked":false,"can_afford":true},
+              {"index":1,"category":"blitz_offer","name":"Smith","description":"Upgrade\na card.","price":0,"is_stocked":true,"can_afford":true},
+              {"index":2,"category":"blitz_offer","name":"Transform","description":"Transform a card.","price":0,"is_stocked":true,"can_afford":true}]}}
+            """)!;
+        var shop = state["shop"]!;
+        var actions = GameState.Actions(state);
+        string Brief() => GameState.Brief("blitz", "win", "", state, GameState.Actions(state));
+        string JevBrief() => GameState.JevBrief(state, "win", "", new JsonArray(), "");
+        foreach (var brief in new[] { Brief(), JevBrief() })
+        {
+            Check(brief.Contains("Blitz") && brief.Contains("2 choices remaining"), "Blitz shop reports the pick limit: " + brief);
+            Check(brief.Contains("1: Smith — Upgrade a card.") && !brief.Contains("Used offer") && !brief.Contains("blitz_offer"),
+                "only available offers appear with their index, title and effect: " + brief);
+        }
+        Check(actions.Items().Where(a => a["command"].Text("action") == "shop_purchase")
+            .Select(a => a["command"].Num("index")).SequenceEqual(new int?[] { 1, 2 }), "free offers retain inventory indices");
+        Check(GameState.ForcedAction(state, actions) == null, "a Blitz choice needs a decision");
+
+        shop["items"]![1]!["is_stocked"] = false;
+        shop["blitz_choices_remaining"] = 1;
+        var options = new JevStrategy().Prepare(state, GameState.Actions(state));
+        Check(Brief().Contains("1 choice remaining") && !JevBrief().Contains("Smith"), "the next brief reflects the last pick");
+        Check(options.Question!.Contains("Blitz") && !options.Question.Contains("buy several items")
+            && options.Actions[0]!["command"].Num("index") == 2, "Jev evaluates the remaining Blitz offer with the pick limit");
+
+        // The choice count may reach zero before the last offer's stock flag updates.
+        shop["blitz_choices_remaining"] = 0;
+        Check(Brief().Contains("0 choices remaining") && !JevBrief().Contains("Transform"), "no offers remain after the final pick");
+        Check(GameState.ForcedAction(state, GameState.Actions(state))?["command"].Text("action") == "close_shop",
+            "an exhausted Blitz shop closes without another purchase");
+        Console.WriteLine("PASS Blitz merchant offers, remaining choices, provider briefs and exhaustion");
     }
 
     static async Task EnterShop(string kind, bool jev)

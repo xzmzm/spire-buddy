@@ -414,6 +414,7 @@ internal sealed class BotRuntime : IDisposable
     }
     async Task Run(CancellationToken ct)
     {
+        string phase = "initial_read", screen = "", commandName = "";
         try
         {
             var state = await Stable(ct);
@@ -425,6 +426,9 @@ internal sealed class BotRuntime : IDisposable
             for (int step = 0; step < 2000 && !stop; step++)
             {
                 if (stop) break;
+                phase = "decision";
+                screen = state.Text("state_type");
+                commandName = "";
                 jevMemory.Observe(state);
                 if (state.Text("state_type") == "game_over") break;
                 if (scope == "fight" && !InCombat(state)) break;
@@ -639,6 +643,8 @@ internal sealed class BotRuntime : IDisposable
                     continue;
                 }
                 rejections = 0;
+                phase = "freshness";
+                commandName = selected[0]["command"].Text("action");
                 var fresh = await Stable(ct);
                 if (stop) { lock (sync) if (callId.Length > 0) ModelClient.Result(history, cfg, callId, new JsonObject { ["executed"] = false, ["reason"] = "stopped" }); break; }
                 if (GameState.Fingerprint(fresh) != fingerprint || guidance != guidanceVersion)
@@ -696,6 +702,9 @@ internal sealed class BotRuntime : IDisposable
                 async Task<bool> ExecuteStep(JsonNode action)
                 {
                     if (stop || guidance != guidanceVersion) return false;
+                    phase = "freshness";
+                    screen = state.Text("state_type");
+                    commandName = action["command"].Text("action");
                     if (outcomes.Count > 0)
                     {
                         var live = await Stable(ct);
@@ -704,7 +713,9 @@ internal sealed class BotRuntime : IDisposable
                     }
                     // Never retry a mutation, even on timeout or uncertain completion.
                     var before = state;
+                    phase = "execute";
                     var mutation = await game.Execute(action["command"]!, GameState.Fingerprint(before), () => !stop && guidance == Interlocked.Read(ref guidanceVersion), ct);
+                    phase = "settle";
                     if (mutation.Text("status") == "error")
                     {
                         // The adapter can reject a queued operation without touching
@@ -813,7 +824,23 @@ internal sealed class BotRuntime : IDisposable
             Emit("agent_message", lastReport);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { lock (sync) { status = "idle"; lastReport = L10n.T("Play stopped.", "已停止游玩。"); } }
-        catch (Exception ex) { lock (sync) { status = "error"; lastReport = L10n.T("Stopped: ", "已停止：") + ex.Message; } Emit("agent_message", lastReport); }
+        catch (Exception ex)
+        {
+            var cause = ex.GetBaseException();
+            lock (sync)
+            {
+                status = "error";
+                lastReport = L10n.T("Stopped: ", "已停止：") + ex.Message;
+                // Keep the call site local. Do not include model requests, game
+                // snapshots, exception data or local source paths in this event.
+                Trace(new JsonObject
+                {
+                    ["event"] = "play_error", ["phase"] = phase, ["state_type"] = screen, ["action"] = commandName,
+                    ["exception"] = cause.GetType().Name, ["stack"] = new StackTrace(cause, false).ToString()
+                });
+                Emit("agent_message", lastReport);
+            }
+        }
         finally
         {
             lock (sync)
@@ -1041,6 +1068,7 @@ internal sealed class BotRuntime : IDisposable
                     RebuildBuddy(cfg, live, text, compactLevel);
                 }
                 JsonObject response;
+                int replyStart = buddy.History.Count;
                 try { response = await model.Complete(cfg, buddy.History, ChatTools(), buddy.Id, lifetime.Token); }
                 catch (ContextLimitException) when (compactLevel < 2)
                 {
@@ -1052,8 +1080,20 @@ internal sealed class BotRuntime : IDisposable
                 var calls = response["calls"]!.AsArray();
                 if (calls.Count == 0)
                 {
-                    exchanges.Add(new JsonObject { ["operator"] = text, ["reply"] = response.Text("text") });
-                    Emit("chat_reply", response.Text("text"), reply: id, quote: text);
+                    lock (sync)
+                    {
+                        var reply = response.Text("text");
+                        // The worker can fail while the acknowledgement of
+                        // start_game is in flight. Keep the feed and history in sync.
+                        if (started && status == "error")
+                        {
+                            reply = L10n.T("Play has stopped. Check the game screen before continuing.", "游玩已停止，请先检查游戏画面再继续。");
+                            while (buddy.History.Count > replyStart) buddy.History.RemoveAt(replyStart);
+                            buddy.History.Add(ModelClient.Message("assistant", reply));
+                        }
+                        exchanges.Add(new JsonObject { ["operator"] = text, ["reply"] = reply });
+                        Emit("chat_reply", reply, reply: id, quote: text);
+                    }
                     return;
                 }
                 var startAccepted = false;

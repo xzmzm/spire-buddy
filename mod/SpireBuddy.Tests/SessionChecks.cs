@@ -9,6 +9,7 @@ internal static class SessionChecks
     static void Check(bool value, string message) { if (!value) throw new Exception(message); }
     internal static async Task Run()
     {
+        await ResumeFailure();
         foreach (var api in new[] { "responses", "chat_completions" })
         {
             await Conversation(api);
@@ -31,6 +32,42 @@ internal static class SessionChecks
             Console.WriteLine($"PASS {api} persistent Buddy, delegation, stop races, steering, context rollover");
         }
         await LocalizedStop();
+    }
+
+    internal static async Task ResumeFailure()
+    {
+        foreach (var api in new[] { "responses", "chat_completions" })
+        {
+            using var handler = new SessionHandler(api)
+            {
+                State = JsonNode.Parse("""{"state_type":"treasure","treasure":{"can_open":true}}""")!,
+                AfterAction = _ => throw new NullReferenceException()
+            };
+            var directory = Path.Combine(Path.GetTempPath(), "spire-resume-" + Guid.NewGuid().ToString("N"));
+            using var runtime = new BotRuntime(directory, "missing.dll", handler.Game, handler);
+            handler.Runtime = runtime;
+            await runtime.Dispatch("PUT", "/settings", new JsonObject { ["api_type"] = api, ["model"] = "test", ["api_key"] = "test-secret" });
+            handler.Respond = async (body, _) =>
+            {
+                if (!handler.HasResult(handler.History(body)))
+                    return handler.Call("start_game", new JsonObject { ["instructions"] = "continue", ["scope"] = "run" });
+                await Wait(runtime, s => !s.Flag("thread_alive"));
+                return handler.Answer("I am playing now.");
+            };
+            await Say(runtime, "继续");
+            var status = await Wait(runtime);
+            Check(status.Text("status") == "error" && handler.Commands == 1, "an uncertain chest click stops without repeating it");
+            var messages = status["messages"].Items().ToList();
+            var request = messages.Single(e => e.Text("event") == "operator_message");
+            Check(messages.All(e => !e.Text("message").Contains("I am playing now.")), "a late acknowledgement cannot claim play is active after an error");
+            Check(messages.Any(e => e.Text("reply_to") == request.Text("message_id")), "failed resume clears the pending reply");
+            var log = File.ReadAllLines(Directory.GetFiles(Path.Combine(directory, "runs")).Single());
+            var error = log.Select(line => JsonNode.Parse(line)!).Single(e => e.Text("event") == "play_error");
+            Check(error.Text("phase") == "execute" && error.Text("action") == "open_chest" && error.Text("state_type") == "treasure"
+                && error.Text("exception") == "NullReferenceException" && error.Text("stack").Contains("SessionChecks")
+                && !string.Join("", log).Contains("test-secret"), "trace records the failing action and call site without credentials");
+        }
+        Console.WriteLine("PASS interrupted resume, single dispatch, late chat reply and local error trace for both APIs");
     }
 
     static async Task LocalizedStop()
